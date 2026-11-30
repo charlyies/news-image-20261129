@@ -1,47 +1,43 @@
 #!/usr/bin/env python3
-"""Draw "THE WORLD TODAY" — Sunday, 29 November 2026 — as a 1024x1024 PNG.
+"""Render 'THE WORLD TODAY' — a one-page newspaper front page for 29 Nov 2026.
 
-Fresh composition for the news-image-20261129 bounty. Five stories, all
-verified 29 Nov 2026 against Reuters / AP / DW / UPI reporting:
-  1. LEAD: Spain votes today in a snap general election (29 Nov).
-  2. Kunar school blast, Afghanistan (Sat 28 Nov): 10 killed, 110 hurt.
-  3. Los Angeles M5.0 quake off Manhattan Beach (Sat 28 Nov).
-  4. Black Friday online sales hit a record $13.1bn (Adobe, reported 28 Nov).
-  5. Myanmar airstrike on a school in Magway (reported Sat 28 Nov): 30+ dead.
-Pillow + Noto fonts only, no network at render time.
+Fresh renderer written for the news-image-20261129 entry. It reads nothing
+from disk except system fonts and writes one deterministic 1024x1024 PNG to
+the path given as argv[1] (default: entry.png next to this file). No network,
+no randomness, no timestamps — every run produces identical bytes.
 """
+
+import sys
+from pathlib import Path
+
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1024, 1024
-PAPER = (248, 244, 232)
-INK = (18, 18, 18)
-RED = (158, 28, 28)
-BLUE = (28, 68, 110)
-TEAL = (32, 92, 96)
-GOLD = (176, 124, 24)
-GREY = (110, 108, 100)
-RULE = (60, 58, 52)
-SPAN_YELLOW = (247, 193, 55)
-SPAN_RED = (198, 40, 40)
+PAPER = (246, 241, 229)
+INK = (17, 17, 17)
+RED = (163, 18, 30)
+NAVY = (31, 58, 95)
+NAVY_DARK = (22, 48, 79)
+GREEN = (46, 110, 62)
+GREY = (96, 92, 82)
+LIGHT_LINE = (120, 114, 100)
 
-FDIR = "/usr/share/fonts/truetype/noto/"
-SERIF_B = FDIR + "NotoSerif-Bold.ttf"
-SERIF = FDIR + "NotoSerif-Regular.ttf"
-SERIF_I = FDIR + "NotoSerif-Italic.ttf"
-SANS_B = FDIR + "NotoSans-Bold.ttf"
-SANS = FDIR + "NotoSans-Regular.ttf"
+SERIF = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"
+SERIF_B = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
+SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+SANS_B = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 
-def font(path, size):
+def load(path, size):
     return ImageFont.truetype(path, size)
 
 
-def wrap(draw, text, fnt, width):
-    """Greedy word wrap to the given pixel width."""
+def wrap(draw, text, fnt, max_w):
+    """Greedy word wrap measured with the real font; returns a list of lines."""
     lines, cur = [], ""
     for word in text.split():
         trial = (cur + " " + word).strip()
-        if draw.textlength(trial, font=fnt) <= width:
+        if draw.textlength(trial, font=fnt) <= max_w:
             cur = trial
         else:
             if cur:
@@ -52,199 +48,159 @@ def wrap(draw, text, fnt, width):
     return lines
 
 
-def para(draw, x, y, width, text, fnt, leading, color=INK):
-    for line in wrap(draw, text, fnt, width):
-        draw.text((x, y), line, font=fnt, fill=color)
+def draw_lines(draw, x, y, lines, fnt, fill, leading):
+    for line in lines:
+        draw.text((x, y), line, font=fnt, fill=fill)
         y += leading
     return y
 
 
-def rule(draw, x, y, width, weight=2):
-    draw.line([(x, y), (x + width, y)], fill=RULE, width=weight)
+def centred(draw, cx, y, text, fnt, fill):
+    w = draw.textlength(text, font=fnt)
+    draw.text((cx - w / 2, y), text, font=fnt, fill=fill)
+    return y
 
 
-def main():
+def rule(draw, x0, x1, y, width=2, fill=INK):
+    draw.line([(x0, y), (x1, y)], fill=fill, width=width)
+
+
+def poll_bar(draw, x, y, label, value, colour, max_w=360):
+    """One horizontal poll bar: label, coloured bar, value."""
+    f_lab = load(SANS_B, 23)
+    f_val = load(SANS_B, 23)
+    draw.text((x, y), label, font=f_lab, fill=INK)
+    bar_x = x + 96
+    bar_w = int(value * (max_w / 35.0))
+    draw.rectangle([bar_x, y + 2, bar_x + bar_w, y + 24], fill=colour)
+    draw.text((bar_x + bar_w + 10, y), f"{value}%", font=f_val, fill=INK)
+    return y + 30
+
+
+def ballot_box(draw, x0, y0, x1, y1):
+    """Simple geometric ballot box: navy body, dark lid with a slot, and a
+    white ballot slip sliding in, marked with a red check."""
+    # ballot slip (parallelogram) above the box
+    slip = [(x0 + 70, y0), (x0 + 190, y0), (x0 + 170, y0 + 64), (x0 + 50, y0 + 64)]
+    draw.polygon(slip, fill=(255, 255, 255), outline=INK)
+    # red check on the slip
+    draw.line([(x0 + 92, y0 + 34), (x0 + 108, y0 + 50), (x0 + 148, y0 + 12)],
+              fill=RED, width=7)
+    # lid
+    draw.rectangle([x0, y0 + 64, x1, y0 + 88], fill=NAVY_DARK)
+    # slot
+    draw.rectangle([x0 + 74, y0 + 72, x1 - 74, y0 + 80], fill=(10, 10, 10))
+    # body (slightly tapered)
+    body = [(x0 + 8, y0 + 88), (x1 - 8, y0 + 88), (x1 - 26, y1), (x0 + 26, y1)]
+    draw.polygon(body, fill=NAVY)
+    # the word VOTE on the body
+    f_vote = load(SANS_B, 34)
+    centred(draw, (x0 + x1) / 2, y0 + 118, "VOTE", f_vote, (255, 255, 255))
+
+
+def fit_font(draw, path, size, text, max_w):
+    """Largest font size (stepping down by 2) whose text fits max_w."""
+    while size > 10:
+        fnt = load(path, size)
+        if draw.textlength(text, font=fnt) <= max_w:
+            return fnt
+        size -= 2
+    return load(path, 10)
+
+
+def render(path):
     img = Image.new("RGB", (W, H), PAPER)
     d = ImageDraw.Draw(img)
-    M = 36
-    CW = W - 2 * M
 
-    # ---------- masthead ----------
-    y = 22
-    rule(d, M, y, CW, 4)
-    y += 10
-    mast = font(SERIF_B, 68)
-    d.text((W // 2, y), "THE WORLD TODAY", font=mast, fill=INK, anchor="ma")
-    y += 78
-    rule(d, M, y, CW, 2)
-    y += 6
-    small = font(SANS_B, 17)
-    d.text((M, y), "SUNDAY, 29 NOVEMBER 2026", font=small, fill=INK)
-    d.text((W - M, y), "EDITION No. 333", font=small, fill=INK, anchor="ra")
-    y += 24
-    rule(d, M, y, CW, 4)
-    y += 12
+    # ---- outer double border -------------------------------------------
+    d.rectangle([12, 12, W - 12, H - 12], outline=INK, width=3)
+    d.rectangle([20, 20, W - 20, H - 20], outline=INK, width=1)
 
-    # ---------- lead headline ----------
-    lead_h = font(SERIF_B, 42)
-    y = para(d, M, y, CW, "SPAIN VOTES IN SNAP ELECTION", lead_h, 44)
-    y += 4
-    sub = font(SERIF_I, 19)
-    y = para(d, M, y, CW,
-             "38.6 million Spaniards choose a new Congress today, with the "
-             "right ahead in the polls and the far-right Vox poised to enter "
-             "government for the first time since Franco.",
-             sub, 23, color=(58, 56, 50))
-    y += 8
+    # ---- masthead -------------------------------------------------------
+    f_mast = fit_font(d, SERIF_B, 86, "THE WORLD TODAY", 940)
+    centred(d, W / 2, 30, "THE WORLD TODAY", f_mast, INK)
+    rule(d, 40, W - 40, 132, width=3)
+    f_date = load(SANS_B, 25)
+    centred(d, W / 2, 144, "SATURDAY, 29 NOVEMBER 2026", f_date, RED)
+    rule(d, 40, W - 40, 186, width=2)
 
-    # ---------- lead art: ballot box + Spanish colours ----------
-    ax, ay, aw, ah = M, y, CW, 158
-    # pale sky
-    d.rectangle([ax, ay, ax + aw, ay + ah], fill=(233, 236, 238))
-    # Spanish flag stripes across the top of the panel
-    d.rectangle([ax, ay, ax + aw, ay + 10], fill=SPAN_RED)
-    d.rectangle([ax, ay + 10, ax + aw, ay + 22], fill=SPAN_YELLOW)
-    d.rectangle([ax, ay + 22, ax + aw, ay + 32], fill=SPAN_RED)
-    # ballot box (left)
-    bx, by = ax + 70, ay + 96
-    # ballot slip rising out of the slot, slightly tilted
-    d.polygon([(bx + 62, by - 44), (bx + 96, by - 50), (bx + 88, by - 6),
-               (bx + 54, by - 2)], fill=(255, 255, 255), outline=INK)
-    d.line([(bx + 66, by - 34), (bx + 86, by - 37)], fill=RED, width=3)
-    d.line([(bx + 64, by - 26), (bx + 84, by - 29)], fill=GREY, width=2)
-    d.rectangle([bx, by, bx + 160, by + 56], fill=(244, 242, 234),
-                outline=INK, width=3)
-    d.rectangle([bx + 60, by - 4, bx + 100, by + 4], fill=INK)
-    d.text((bx + 80, by + 18), "VOTA", font=font(SANS_B, 20), fill=INK,
-           anchor="ma")
-    # poll bars (right of the box)
-    px = ax + 330
-    lab = font(SANS_B, 16)
-    d.text((px, ay + 44), "FINAL POLLS", font=lab, fill=INK)
-    polls = [("PP", 31, BLUE), ("PSOE", 29, RED), ("VOX", 18, (46, 110, 60))]
-    py = ay + 68
-    for name, val, col in polls:
-        d.text((px, py), name, font=lab, fill=INK)
-        bx0 = px + 62
-        bw = int(val / 31 * 300)
-        d.rectangle([bx0, py + 2, bx0 + bw, py + 16], fill=col)
-        d.text((bx0 + bw + 8, py), f"{val}%", font=lab, fill=col)
-        py += 22
-    # "176 for a majority" note
-    note = font(SANS, 14)
-    d.text((ax + aw, ay + ah - 18), "176 of 350 seats for a majority",
-           font=note, fill=GREY, anchor="ra")
-    # caption
-    y = ay + ah + 6
-    cap = font(SANS, 15)
-    d.text((M, y), "Polling stations open 09:00–20:00 CET; results expected "
-                   "within hours of the close.",
-           font=cap, fill=GREY)
-    y += 24
-    y = para(d, M, y, CW,
-             "Prime Minister Pedro Sanchez called the vote in October after "
-             "Congress rejected his emergency housing laws. The conservative "
-             "People's Party leads, but short of a majority — a deal with "
-             "Vox, on about 18%, would put the far right in Spain's national "
-             "government for the first time since the Franco dictatorship. "
-             "Sanchez, in office eight years, says voters still prefer him "
-             "as prime minister; his rival Feijoo says Spain needs change.",
-             font(SERIF, 18), 22)
-    y += 8
-    rule(d, M, y, CW, 2)
-    y += 14
+    # ---- lead story: Spain votes ---------------------------------------
+    lx, rx = 40, 640
+    f_kick = load(SANS_B, 23)
+    d.text((lx, 198), "SPAIN DECIDES  —  SNAP ELECTION", font=f_kick, fill=RED)
+    f_head = load(SERIF_B, 60)
+    d.text((lx, 224), "SPAIN VOTES", font=f_head, fill=INK)
+    d.text((lx, 290), "TODAY", font=f_head, fill=INK)
+    f_deck = load(SANS, 24)
+    deck = ("38.6 million voters choose a new parliament in a snap "
+            "election. Final polls put the PP ahead — with Vox poised to "
+            "enter national government for the first time since Franco.")
+    draw_lines(d, lx, 364, wrap(d, deck, f_deck, rx - lx), f_deck, INK, 30)
 
-    # ---------- middle row: Kunar | Los Angeles ----------
-    col_w = (CW - 24) // 2
-    x2 = M + col_w + 24
-    top = y
-    kick = font(SANS_B, 15)
-    d.text((M, top), "AFGHANISTAN", font=kick, fill=RED)
-    d.text((x2, top), "UNITED STATES", font=kick, fill=RED)
-    y = top + 20
-    h1 = font(SERIF_B, 25)
-    y1 = para(d, M, y, col_w, "SCHOOL BLAST KILLS 10 CHILDREN IN KUNAR",
-              h1, 26)
-    y2 = para(d, x2, y, col_w, "M5.0 QUAKE RATTLES LOS ANGELES",
-              h1, 26)
-    y = max(y1, y2) + 5
-    y = para(d, M, y, col_w,
-             "An explosion at a mining-explosives depot beside a school in "
-             "Asadabad killed 10 people, most of them children, and wounded "
-             "110 on Saturday morning.",
-             font(SERIF, 17), 22)
-    yb = max(y1, y2) + 5
-    yb = para(d, x2, yb, col_w,
-              "The strongest quake in the Los Angeles area in 12 years struck "
-              "off Manhattan Beach at 09:30 on Saturday, shattering glass at "
-              "LAX. About 40 aftershocks; no major damage.",
-              font(SERIF, 17), 22)
-    y = max(y, yb) + 6
-    rule(d, M, y, CW, 2)
-    y += 14
+    # poll bars
+    f_poll_t = load(SANS_B, 22)
+    d.text((lx, 494), "FINAL POLLS", font=f_poll_t, fill=GREY)
+    y = 518
+    y = poll_bar(d, lx, y, "PP", 31, NAVY)
+    y = poll_bar(d, lx, y, "PSOE", 29, RED)
+    y = poll_bar(d, lx, y, "VOX", 18, GREEN)
 
-    # ---------- bottom row: Black Friday | Myanmar ----------
-    top = y
-    d.text((M, top), "ECONOMY", font=kick, fill=RED)
-    d.text((x2, top), "MYANMAR", font=kick, fill=RED)
-    y = top + 20
-    y1 = para(d, M, y, col_w, "BLACK FRIDAY SALES HIT $13.1BN RECORD",
-              h1, 26)
-    y2 = para(d, x2, y, col_w, "AIRSTRIKE ON SCHOOL KILLS 30 OR MORE",
-              h1, 26)
-    y = max(y1, y2) + 5
-    y = para(d, M, y, col_w,
-             "U.S. online spending rose 11% on Black Friday to a new high of "
-             "$13.1 billion, Adobe Analytics said, as shoppers bought toys "
-             "and AI gadgets.",
-             font(SERIF, 17), 22)
-    yb = max(y1, y2) + 5
-    yb = para(d, x2, yb, col_w,
-              "A military airstrike hit a school and monastery compound in "
-              "Sinbaungwe, Magway, killing at least 30, including an infant "
-              "and schoolchildren.",
-              font(SERIF, 17), 22)
-    y = max(y, yb) + 10
-    rule(d, M, y, CW, 2)
-    y += 10
+    # lead art: ballot box, right column
+    ballot_box(d, 700, 200, 984, 420)
+    f_cap = load(SANS, 20)
+    cap = ("Ballot boxes open from 09:00 to 20:00 CET as Spain picks "
+           "its next government.")
+    draw_lines(d, 700, 436, wrap(d, cap, f_cap, 284), f_cap, GREY, 24)
 
-    # ---------- in brief ----------
-    top = y
-    d.text((M, top), "IN BRIEF", font=kick, fill=RED)
-    y = top + 20
-    brief = font(SERIF, 17)
-    y = para(d, M, y, CW,
-             "Israel: Netanyahu offers a unity government led first by rival "
-             "Gadi Eisenkot.  Taiwan: the opposition KMT wins local elections "
-             "and the nuclear referendum passes.  Sport: Arsenal host "
-             "Manchester City at the Emirates at 16:30.",
-             brief, 21)
-    y += 6
+    # ---- divider --------------------------------------------------------
+    rule(d, 40, W - 40, 620, width=2)
 
-    # ---------- ticker ----------
-    tick_txt = ("Brent $95.44 — first weekly gain of November   •   Davis Cup "
-                "final today: Spain v Italy in Bologna   •   Macy's 100th "
-                "parade steps off a day late after the storm")
-    size = 15
-    while d.textlength(tick_txt, font=font(SANS_B, size)) > CW - 24 and size > 10:
-        size -= 1
-    tick = font(SANS_B, size)
-    ty = y
-    d.rectangle([M, ty, M + CW, ty + 26], fill=INK)
-    d.text((M + CW // 2, ty + 13), tick_txt, font=tick,
-           fill=(248, 244, 232), anchor="mm")
-    y = ty + 26 + 6
+    # ---- four more stories, 2 x 2 grid ---------------------------------
+    stories = [
+        ("BLAST BESIDE KUNAR SCHOOL KILLS 10",
+         "A mining-explosives depot beside a school in Asadabad "
+         "detonates; 10 killed, mostly children, and 110 wounded."),
+        ("LA SHAKEN BY M5.0 QUAKE",
+         "Strongest Los Angeles-area quake in 12 years, off Manhattan "
+         "Beach; glass shatters at LAX and about 40 aftershocks follow. "
+         "No major damage."),
+        ("BLACK FRIDAY SALES HIT $13.1BN",
+         "Record online spending, up 11% on last year, Adobe Analytics "
+         "reports."),
+        ("MYANMAR STRIKE KILLS 30 AT SCHOOL",
+         "An airstrike hits a school and monastery in Sinbaungwe, "
+         "Magway; at least 30 dead, including an infant and "
+         "schoolchildren."),
+    ]
+    f_story_h = load(SERIF_B, 26)
+    f_story_b = load(SANS, 19)
+    cells = [(40, 636), (532, 636), (40, 776), (532, 776)]
+    for (headline, body), (cx, cy) in zip(stories, cells):
+        head_lines = wrap(d, headline, f_story_h, 452)
+        y = draw_lines(d, cx, cy, head_lines, f_story_h, INK, 30)
+        draw_lines(d, cx, y + 4,
+                   wrap(d, body, f_story_b, 452), f_story_b, INK, 23)
 
-    # ---------- footer ----------
-    foot = font(SANS, 13)
-    d.text((W // 2, y), "THE WORLD TODAY — 29 November 2026 — Sources: "
-                        "Reuters, AP, DW, UPI",
-           font=foot, fill=GREY, anchor="ma")
-    print("final y:", y)
+    # ---- ticker ----------------------------------------------------------
+    rule(d, 40, W - 40, 924, width=2)
+    ticker = ("Brent $95.44 — first weekly gain of November   •   Davis Cup final: "
+              "Spain v Italy   •   Macy's 100th parade a day late")
+    f_tick = fit_font(d, SANS_B, 19, ticker, 940)
+    centred(d, W / 2, 932, ticker, f_tick, INK)
 
-    img.save("entry.png")
-    print("saved entry.png", img.size)
+    # ---- footer ----------------------------------------------------------
+    rule(d, 40, W - 40, 958, width=1, fill=LIGHT_LINE)
+    f_foot = load(SANS, 18)
+    foot = ("In brief: Netanyahu offers a unity government led first by Eisenkot — "
+            "Taiwan's KMT wins local elections and a nuclear referendum passes — "
+            "Arsenal host Man City at 16:30.")
+    draw_lines(d, 40, 962, wrap(d, foot, f_foot, W - 80), f_foot, GREY, 19)
+
+    img.save(path, format="PNG")
+    print(f"wrote {path} ({img.size[0]}x{img.size[1]})")
 
 
 if __name__ == "__main__":
-    main()
+    out = sys.argv[1] if len(sys.argv) > 1 else str(
+        Path(__file__).with_name("entry.png"))
+    render(out)
